@@ -1,5 +1,5 @@
 "use client";
-import { useChat } from "@ai-sdk/react";
+
 import { useState, useRef, useEffect } from "react";
 import { MessageSquare, X, Send, Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -8,16 +8,16 @@ import { ChatMessage } from "./ChatMessage";
 
 export function ChatPanel() {
   const [isOpen, setIsOpen] = useState(false);
-  const { messages, input, handleInputChange, handleSubmit, isLoading } = useChat(({
-    api: "/api/chat",
-    initialMessages: [
-      {
-        id: "intro",
-        role: "assistant",
-        content: "Hi! I'm an AI assistant trained on Rishi's portfolio. Ask me about his projects, skills, or experience.",
-      },
-    ],
-  }) as any) as any;
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [messages, setMessages] = useState<any[]>([
+    {
+      id: "intro",
+      role: "assistant",
+      content: "Hi! I'm an AI assistant trained on Rishi's portfolio. Ask me about his projects, skills, or experience.",
+    }
+  ]);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -25,6 +25,67 @@ export function ChatPanel() {
       messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [messages]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!input.trim() || isLoading) return;
+    
+    const userMessage = { id: Date.now().toString(), role: "user", content: input };
+    const newMessages = [...messages, userMessage];
+    
+    setMessages(newMessages);
+    setInput("");
+    setIsLoading(true);
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: newMessages })
+      });
+
+      if (!response.body) throw new Error("No response body");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let assistantContent = "";
+      
+      setMessages(prev => [...prev, { id: (Date.now() + 1).toString(), role: "assistant", content: "" }]);
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        
+        const chunk = decoder.decode(value, { stream: true });
+        const lines = chunk.split('\n');
+        
+        for (const line of lines) {
+          if (line.startsWith('0:')) {
+            try {
+              const text = JSON.parse(line.substring(2));
+              assistantContent += text;
+              setMessages(prev => {
+                const updated = [...prev];
+                updated[updated.length - 1].content = assistantContent;
+                return updated;
+              });
+            } catch (e) {
+              // Ignore parse errors on partial chunks
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      setMessages(prev => [...prev, { id: Date.now().toString(), role: "assistant", content: "Sorry, I encountered an error communicating with the server." }]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setInput(e.target.value);
+  };
 
   return (
     <>
